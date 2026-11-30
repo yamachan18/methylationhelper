@@ -109,6 +109,34 @@ dropthese = c(drop_GSE171424, drop_GSE174666) %>%
   c(., grep("^rs", rownames(GSE171424), value = TRUE)) %>% 
   c(., grep("^ch", rownames(GSE171424), value = TRUE)) %>%
   unique()
+
+head(dropthese)
+```
+
+Additionally, we will remove sex chromosomes prior to analysis. If they are not removed, the differential methylation patterns found will likely be strongly defined by sex.
+
+Download Illumina manifest files where CpG IDs are annotated with genomic coordinates.
+Source: https://support.illumina.com/downloads/infinium-methylationepic-v1-0-product-files.html
+
+Note: Here, we are using the Infinium Methylation EPIC V1 manifest files, which matches the Illumina array used in GSE171242 and GSE174666. If your experiment was done with Infinium Methylation EPIC V2 or Beadchip 450K, please download the corresponding manifest files.
+
+Read this into R:
+
+```{r}
+illumina_annotation = read_csv("data/annotation/infinium-methylationepic-v-1-0-b5-manifest-file.csv", skip=7)
+```
+
+```{r}
+illumina_annotation$CHR %>% table()
+```
+
+```{r}
+cpgid_sexchr = illumina_annotation$IlmnID[c(grep("X", illumina_annotation$CHR), grep("Y", illumina_annotation$CHR))]
+```
+
+```{r}
+dropthese = dropthese %>% c(cpgid_sexchr) %>% unique()
+length(dropthese)
 ```
 
 ```{r}
@@ -119,6 +147,7 @@ GSE171424_imputed <- GSE171424_imputed[-which(rownames(GSE171424_imputed) %in% d
 ```{r}
 dim(GSE174666_imputed)
 dim(GSE171424_imputed)
+rm(illumina_annotation)
 ```
 
 # Finding scatterplot-based foreground probes
@@ -279,12 +308,7 @@ lapply(l_wil_up, function(x){sum(x$pval_fdr < 0.05)})
 
 # Creating backgrounds to be used for HOMER motif enrichment analysis
 
-Download Illumina manifest files where CpG IDs are annotated with genomic coordinates.
-Source: https://support.illumina.com/downloads/infinium-methylationepic-v1-0-product-files.html
-
-Note: Here, we are using the Infinium Methylation EPIC V1 manifest files, which matches the Illumina array used in GSE171242 and GSE174666. If your experiment was done with Infinium Methylation EPIC V2 or Beadchip 450K, please download the corresponding manifest files.
-
-Read this into R:
+Read in the Illumina manifest files where CpG IDs are annotated with genomic coordinates.
 
 ```{r}
 illumina_annotation = read_csv("data/annotation/infinium-methylationepic-v-1-0-b5-manifest-file.csv", skip=7)
