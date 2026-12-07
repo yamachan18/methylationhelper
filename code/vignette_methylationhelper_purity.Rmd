@@ -1,0 +1,131 @@
+---
+title: 'methylationhelper: discussion of cell purity'
+output:
+  pdf_document: default
+  html_document: default
+  header-includes:
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+date: "2026-12-07"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Introduction
+
+As mentioned in passing in vignette_methylationhelper.Rmd, cell subset purity is an important factor to consider prior to proceeding with DNA methylation array analysis. This is because Illumina DNA methylation arrays are robust and can be run on degraded DNA collected from FFPE samples in addition to FACS-purified cell subsets. DNA collected from FFPE slides likely contain DNA from multiple cell types other than the cell type of interest. The resulting beta values matrix, i.e. DNA methylation pattern, is likely to be coming from a mixture of cells. This can be particularly problematic when performing downstream analyses, as signals from surrounding cells in the FFPE slide will contaminate the signal from the cell type of interest. For example, a "novel" DNA methylation signature in a particular tumor with a low tumor fraction could very well be a known signature from the surrounding NK cells or T cells.
+
+Here, because the example uses B cell tumors, we will use the B cell fraction derived from DNA methylation array beta values and filter on highly pure samples that can be reliably used for further analysis and interpretation. We will be using a specific B-cell focused deconvolution algorithm developed by Duran-Ferrer et al.
+
+Please see their package and documentation for further info: https://github.com/Duran-FerrerM/Pan-B-cell-methylome
+
+The code snippets were referenced from their vignette: https://duran-ferrerm.github.io/Pan-B-cell-methylome/B.cell.tumor.classifier.html
+
+```{r, eval=FALSE}
+download.file(
+  "https://github.com/Duran-FerrerM/Pan-B-cell-methylome/raw/master/data/B.cell.tumor.classifier.RData", 
+  destfile = "B.cell.tumor.classifier.RData", method="libcurl")
+```
+
+```{r}
+load("../BNHL/B.cell.tumor.classifier.RData")
+```
+
+Read in Beta values and perform preprocessing similar to that of the beginning of vignette_methylationhelper.Rmd.
+
+```{r}
+library(methylationhelper)
+library(dplyr)
+library(ggplot2)
+```
+
+```{r}
+GSE171424_imputed <- mean_imputation(GSE171424)
+GSE174666_imputed <- mean_imputation(GSE174666)
+```
+
+Since only a subset of CpGs will be used in Duran-Ferrer's classifier, we will not have to drop them ourselves.
+
+```{r}
+# check that the row order is the same before merging into 1 file
+all(rownames(GSE171424_imputed) == rownames(GSE174666_imputed))
+
+all_imputed = cbind(GSE171424_imputed, GSE174666_imputed)
+```
+
+```{r}
+results <- Deconvolute.Bcell.tumor(data = all_imputed,
+                        predict.tumor.cell.content = T,
+                        microenvironment.CpGs = "Pan.Bcell.microenvironment",
+                        predict.Bcell.tumors = F, # changed to F
+                        which.predictor="entity.subtype",
+                        impute.missings = T,
+                        export=F
+                        )
+```
+
+```{r}
+results_df = results[[1]]
+```
+
+View the deconvolution results: 
+
+```{r}
+head(results_df)
+```
+
+The table has derived the cell composition per sample.
+
+We are particularly interested in the "Bcells" column. Since we are working with healthy B cells for our reference and B cell tumors for our query, we can use the values in this column as a surrogate for cell type purity and make decisions of what samples to include/exclude in further analysis.
+
+The samples from GSE171424 were FFPE-derived, while samples from GSE174666 was FACS-purifed (see original publication for more info).
+This is reflected in the difference in the calculated B cell fraction: 
+
+```{r}
+df_long = data.frame(
+  sampleid = rownames(results_df),
+  group = c( rep("tumor", ncol(GSE171424_imputed)), rep("normals", ncol(GSE174666_imputed))),
+  value = results_df$Bcells
+) %>%
+  mutate(type = gsub("[0-9]*$", "", sampleid))
+```
+
+```{r}
+ggplot(df_long, aes(x = value, fill = group)) +
+  geom_histogram(position = "identity", alpha = 0.5, bins = 30, color = "black") +
+  scale_fill_manual(values = c("tumor" = "#1f77b4", "normals" = "#ff7f0e")) +
+  labs(title = "Histogram of B cell purity", x = "Value", y = "Count") +
+  geom_vline(xintercept=0.7, color="blue", linetype="dashed")+
+  theme_minimal()
+```
+
+Some of the calculated B cell fraction is particularly low in the tumor samples.
+Here, we will use a B cell fraction of 0.7 to balance between stringency and inclusivity.
+
+The samples that pass this cutoff are as follows:
+
+```{r}
+df_long %>% dplyr::filter(value >= 0.7)
+```
+
+Those that passed the cutoff are grouped as follows:
+
+```{r}
+df_long %>% dplyr::filter(value >= 0.7) %>%
+  dplyr::select("type") %>% table()
+```
+
+```{r}
+df_long %>%
+  dplyr::select("type") %>% table()
+```
+
+From the FFPE-derived samples, a fraction of MZL and FL and all of the SLL and MCL samples passed the cell type purity cutoff of 0.7. It is advisable to subset on these samples prior to continuing with the steps in vignette_methylationhelper.Rmd.
+
+# Appendix
+
+```{r}
+sessionInfo()
+```
