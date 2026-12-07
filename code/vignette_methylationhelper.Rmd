@@ -1,5 +1,5 @@
 ---
-title: "Vignette for methylationhelper"
+title: "methylationhelper: how to use"
 output:
   pdf_document: default
   html_document: default
@@ -367,11 +367,115 @@ make_backgrounds(listofdfs=listofdfs,
                  write_dir="HOMERinputs/Bcell_example")
 ```
 
+For the probelist we generated from scatter_based_probelist():
+
+```{r, eval=FALSE}
+make_backgrounds(listofdfs=probelist, 
+                reference=ref, 
+                seed=123, 
+                write = TRUE, 
+                write_dir="HOMERinputs/scatterbased_Bcell_hypomethylated")
+```
+
 The HOMER suite can be installed from http://homer.ucsd.edu/ or from bioconda.
 Here is an example code snippet for HOMER motif enrichment analysis. Please see the official HOMER documentation for more info.
 
 ```{bash, eval=FALSE}
 findMotifsGenome.pl target.txt hg19 output -bg bkg.txt -size 200 -cpg -p 12 -cache 8000
+```
+
+# Interpreting the HOMER motif enrichment results
+
+Let's use the outputs of HOMERinputs/scatterbased_Bcell_hypomethylated/CLL as an example. As you will recall, the "target.txt" contains genomic regions representing tumor-specific hypomethylation.
+
+The findMotifsGenome.pl bash code snippet from above will return an "output" directory with HTML and text-based versions of the known motif enrichment results and the HOMER de novo motif enrichment results. The known motifs are a collection of ~450 motifs derived mostly from published ChIP-Seq experiments. Those in the HTML are sorted by the p-value, which is calculated by considering the presence of the motif in the target genomic regions vs. the background genomic regions. In addition to the p-value, it is helpful to consider the ratio of the ratio of "% of targets sequences with motif" and "% of background sequences with motif" to place less emphasis on results where the % of targets is only slightly higher than the % in background.
+
+This is a screenshot of the HOMER results showing the top 10 most highly enriched known motifs:
+
+```{r, echo=FALSE, out.width="100%", fig.align="center"}
+knitr::include_graphics("example_HOMER_outputs/HOMER_knownmotifs_CLL_top10.png")
+```
+
+We see that the top 2 hits have the same core motif of 5'-GGAAA-3' characteristic of the NFAT family of transcription factors. The names of these motifs are based heavily on the specific ChIP-Seq experiment used to identify the motif, and we must be careful not to overinterpret the gene name used in the motif name. Due to the similarity in the motif, I would interpret the top two results together, as a strong enrichment of NFAT TF factor activity. The strong NFAT activity is characteristic of CLL and acts like a positive control for these results. It is worth mentioning that epigenetic differences exist between IGHV-unmutated and IGHV-mutated subsets of CLL, which we cannot gain insight to from this particular analysis as we did not have additional metadata and the CLL subsets were evaluated together.
+
+By filtering by a p-value and/or "% of targets sequences with motif"/"% of background sequences with motif" and choosing one motif to represent its family of transcription factors, we can summarise the HOMER motif enrichment results more clearly. Here, I am using a bubble plot to display both the p-value and the foreground/background ratio at the same time.
+
+
+```{r}
+knownResults <- as.data.frame(read_tsv("example_HOMER_outputs/knownResults.txt"))
+```
+## Cleaning
+Clean this up a little:
+
+```{r}
+knownResults$`% of Target Sequences with Motif` <- as.numeric(gsub("%", "", knownResults$`% of Target Sequences with Motif`))
+knownResults$`% of Background Sequences with Motif` <- as.numeric(gsub("%", "", knownResults$`% of Background Sequences with Motif`))
+knownResults$target_bkgrd_ratio <- knownResults$`% of Target Sequences with Motif` /knownResults$`% of Background Sequences with Motif`
+knownResults$neglogpvalue <- -1 * knownResults$`Log P-value`
+knownResults$log2foldchange <- log2(knownResults$target_bkgrd_ratio)
+
+# Create new column with shorter motif names
+knownResults$MotifNameShorter <- str_extract(knownResults$`Motif Name`,  ".+?(?=\\/)")
+```
+
+## Filtering 
+Filter the results: 
+
+```{r}
+knownResults_filtered <- knownResults
+
+# Filter these results
+myfilter1 <- which(knownResults_filtered$`P-value` <= 1e-05 )
+myfilter2 <- which(knownResults_filtered$`% of Target Sequences with Motif`/knownResults_filtered$`% of Background Sequences with Motif`> 1.2)
+
+allfilters <- intersect(myfilter1, myfilter2)
+
+knownResults_filtered <- knownResults_filtered[allfilters,]
+knownResults_filtered$target_bkgrd_ratio <- round(knownResults_filtered$`% of Target Sequences with Motif`/knownResults_filtered$`% of Background Sequences with Motif`,3)
+```
+
+These are the list of known motifs that passed the filtering criteria:
+
+```{r}
+knownResults_filtered %>% dplyr::select(c("MotifNameShorter", "Consensus", "P-value", "target_bkgrd_ratio" ))
+```
+
+## Visualization of select motif enrichment results
+
+Make a list of representative motifs for each major TF family in the results and sort on these:
+
+```{r}
+mappingdf= data.frame(
+  TF_Family_Manual= paste0(c("NFAT", "EGR", "IRF8", "PU1/ETS", "IRF4", "T-box")),
+  motifname= c("NFAT(RHD)/Jurkat-NFATC1-ChIP-Seq(Jolma_et_al.)/Homer",
+               "Egr2(Zf)/Thymocytes-Egr2-ChIP-Seq(GSE34254)/Homer",
+               "IRF8(IRF)/BMDM-IRF8-ChIP-Seq(GSE77884)/Homer",
+               "PU.1(ETS)/ThioMac-PU.1-ChIP-Seq(GSE21512)/Homer",
+               "IRF4(IRF)/GM12878-IRF4-ChIP-Seq(GSE32465)/Homer",
+               "Tbx5(T-box)/HL1-Tbx5.biotin-ChIP-Seq(GSE21529)/Homer"
+               
+))
+
+temp <- knownResults %>% left_join(mappingdf, by=c('Motif Name'='motifname'))
+nalog <- is.na(temp$TF_Family_Manual)
+temp2 <- temp[!nalog,]
+knownResults_representative <-temp2 %>% mutate(type = "CLL")
+```
+
+```{r}
+ggplot(knownResults_representative, aes(y= TF_Family_Manual, x= factor(type) , size=as.numeric(neglogpvalue)))+
+  geom_point(aes(fill=as.numeric(log2foldchange)), shape=21, stroke=1)+
+  scale_fill_gradient2(low = "darkblue",  high="red",midpoint=0, name="log2 fold change")+
+  scale_size(range=c(3,20), name="-log(p-value)")+
+  scale_x_discrete(guide=guide_axis(angle=0))+
+  # ggtitle("HOMER motif analysis, log2 fold change")+
+  scale_y_discrete(limits = rev, guide=guide_axis(angle=0))+ # reverse y axis
+  ylab("") +
+  xlab("")+
+  theme_bw()+
+  theme(panel.grid.major=element_line(colour="gray"), 
+        text=element_text(size=14), 
+        axis.text=element_text(size=20))
 ```
 
 # Appendix
